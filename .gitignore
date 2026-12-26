@@ -1,0 +1,22 @@
+# Secrets & local configs
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Build & virtualenvs
+.venv/
+__pycache__/
+*.pyc
+build/
+
+# Large binaries (attached to GitHub Releases instead)
+*.bin
+*.elf
+*.map
+*.wav
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

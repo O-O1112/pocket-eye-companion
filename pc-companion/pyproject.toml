@@ -1,0 +1,11 @@
+[project]
+name = "xiaozhi-antigravity-mcp"
+version = "0.1.0"
+description = "WebSocket MCP bridge connecting Xiaozhi AI Passport to local Antigravity ConversationService and PC status"
+requires-python = ">=3.11"
+dependencies = [
+    "websockets>=13.0",
+    "httpx>=0.27.0",
+    "python-dotenv>=1.0.1",
+    "psutil>=6.0.0",
+]

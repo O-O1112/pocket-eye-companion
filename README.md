@@ -6,6 +6,10 @@ A calm, expressive AI companion firmware enhancement and optional desktop bridge
 
 > Pre-built merged firmware binaries (`.bin` for both Traditional Chinese and English editions) are published under **GitHub Releases**.
 
+<p align="center">
+  <img src="docs/assets/pocket_eye_v125_demo.gif" width="360" alt="Pocket Eye Companion v1.2.5 real device preview" />
+</p>
+
 ---
 
 ## Highlights / 功能特色

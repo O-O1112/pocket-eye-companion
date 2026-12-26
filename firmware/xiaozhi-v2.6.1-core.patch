@@ -74,7 +74,7 @@ index 2f6db78..8d46d2f 100644
      // Whether the board wired the deep sleep power-off stage
      // (PowerSaveTimer::SetDeepSleepOnShutdown). Gates the "deep_sleep" web
 diff --git a/main/boards/folotoy/ai-passport/ai_passport_board.cc b/main/boards/folotoy/ai-passport/ai_passport_board.cc
-index fb4d483..23e394d 100644
+index fb4d483..2f55c35 100644
 --- a/main/boards/folotoy/ai-passport/ai_passport_board.cc
 +++ b/main/boards/folotoy/ai-passport/ai_passport_board.cc
 @@ -1,5 +1,7 @@
@@ -447,7 +447,7 @@ index fb4d483..23e394d 100644
          auto codec = GetAudioCodec();
          auto volume = codec->output_volume() + delta;
          if (volume > 100) {
-@@ -339,18 +671,398 @@ private:
+@@ -339,18 +671,418 @@ private:
              volume = 0;
          }
          codec->SetOutputVolume(volume);
@@ -578,6 +578,7 @@ index fb4d483..23e394d 100644
 +                cJSON_AddNumberToObject(root, "volume", GetAudioCodec()->output_volume());
 +                cJSON_AddNumberToObject(root, "brightness", GetBacklight()->brightness());
 +                cJSON_AddBoolToObject(root, "screen_off", screen_off_ || soft_sleep_active_.load());
++                cJSON_AddBoolToObject(root, "clock_visible", display_ && display_->IsClockVisible());
 +                cJSON_AddBoolToObject(root, "flashlight",
 +                                      display_ ? display_->IsFlashlightOn() : false);
 +                cJSON_AddBoolToObject(root, "sfx_enabled", sfx_enabled_);
@@ -756,6 +757,25 @@ index fb4d483..23e394d 100644
 +            });
 +
 +        mcp.AddTool(
++            "self.passport.set_clock",
++            "Show or hide the minimalist desk clock standby card (time, date, seconds bar, battery, cached weather).",
++            PropertyList({Property("enabled", kPropertyTypeBoolean)}),
++            [this](const PropertyList& props) -> ReturnValue {
++                bool enabled = props["enabled"].value<bool>();
++                Application::GetInstance().Schedule([this, enabled]() {
++                    ExitFlashlightIfOn();
++                    WakeFromActivity();
++                    int soc = (battery_ && battery_->IsPresent()) ? battery_->GetBatteryLevel() : -1;
++                    bool wifi_ok = WifiManager::GetInstance().IsConnected();
++                    if (display_) {
++                        display_->SetClockVisible(enabled, soc, wifi_ok);
++                        PlaySfxEvent(enabled ? SfxEvent::kCard : SfxEvent::kClick);
++                    }
++                });
++                return enabled ? std::string("Desk clock shown.") : std::string("Returned to animated eyes.");
++            });
++
++        mcp.AddTool(
 +            "self.passport.enter_wifi_config",
 +            "Switch AI Passport into Wi-Fi provisioning AP mode (Xiaozhi-xxxx) "
 +            "so the user can connect to a different 2.4GHz Wi-Fi network or hotspot.",
@@ -847,7 +867,7 @@ index fb4d483..23e394d 100644
      // A live link is only needed by the ToggleChat() paths that would open the
      // audio channel. Provisioning is entered from kDeviceStateStarting and the
      // Wi-Fi-config screen uses the key to toggle the speaker test, so gating the
-@@ -434,24 +1146,63 @@ private:
+@@ -434,24 +1166,63 @@ private:
          auto up = adc_button_[kAdcButtonUp];
          up->OnClick([this]() {
              if (KeyEventsBlocked()) return;
@@ -856,14 +876,14 @@ index fb4d483..23e394d 100644
 +                if (wifi_picker_ && wifi_picker_->IsActive()) { wifi_picker_->OnUp(1); return; }
 +                ChangeVolume(10);
 +            });
-+        });
+         });
 +        up->OnDoubleClick([this]() {
 +            if (KeyEventsBlocked()) return;
 +            Application::GetInstance().Schedule([this]() {
 +                if (wifi_picker_ && wifi_picker_->IsActive()) { wifi_picker_->OnUp(2); return; }
 +                CycleEyeStyle();
 +            });
-         });
++        });
 +        up->OnMultipleClick([this]() {
 +            if (KeyEventsBlocked()) return;
 +            Application::GetInstance().Schedule([this]() {
@@ -915,7 +935,7 @@ index fb4d483..23e394d 100644
                  GetAudioCodec()->SetOutputVolume(0);
                  GetDisplay()->ShowNotification(Lang::Strings::MUTED);
              });
-@@ -461,18 +1212,46 @@ private:
+@@ -461,18 +1232,58 @@ private:
          ok->OnClick([this]() {
              if (KeyEventsBlocked()) return;
              Application::GetInstance().Schedule([this]() {
@@ -935,6 +955,11 @@ index fb4d483..23e394d 100644
 +                    WakeFromActivity();
 +                    return;
 +                }
++                if (display_ && display_->DismissClockVisual()) {
++                    PlaySfxEvent(SfxEvent::kClick);
++                    WakeFromActivity();
++                    return;
++                }
                  if (ToggleChatNeedsNetwork() && !WifiManager::GetInstance().IsConnected()) {
 +                    WakeFromActivity();
                      GetDisplay()->ShowNotification(Lang::Strings::CONNECTING);
@@ -947,7 +972,14 @@ index fb4d483..23e394d 100644
 +            if (KeyEventsBlocked()) return;
 +            Application::GetInstance().Schedule([this]() {
 +                if (wifi_picker_ && wifi_picker_->IsActive()) { return; }
-+                ShowDetailedStatus();
++                if (ExitFlashlightIfOn()) { return; }
++                WakeFromActivity();
++                int soc = (battery_ && battery_->IsPresent()) ? battery_->GetBatteryLevel() : -1;
++                bool wifi_ok = WifiManager::GetInstance().IsConnected();
++                if (display_) {
++                    bool shown = display_->ToggleDeskClock(soc, wifi_ok);
++                    PlaySfxEvent(shown ? SfxEvent::kCard : SfxEvent::kClick);
++                }
 +            });
 +        });
 +        ok->OnMultipleClick([this]() {
@@ -967,7 +999,7 @@ index fb4d483..23e394d 100644
  
          // Cancel the idle countdown on press-down rather than on click, so a key
          // held for a long press also wakes the screen and the CPU immediately.
-@@ -480,6 +1259,9 @@ private:
+@@ -480,6 +1291,9 @@ private:
          for (auto* button : adc_button_) {
              button->OnPressDown([this]() {
                  last_key_us_ = esp_timer_get_time();
@@ -977,7 +1009,7 @@ index fb4d483..23e394d 100644
                  // The press that brings the device out of soft sleep is dropped as
                  // a whole, long press included.
                  if (soft_sleep_active_) {
-@@ -569,10 +1351,22 @@ private:
+@@ -569,10 +1383,22 @@ private:
          esp_lcd_panel_disp_on_off(panel, true);
  
          panel_ = panel;
@@ -1004,7 +1036,7 @@ index fb4d483..23e394d 100644
      }
  
      void WakeUpPowerSaveTimer() {
-@@ -739,6 +1533,38 @@ private:
+@@ -739,6 +1565,38 @@ private:
          };
          ESP_ERROR_CHECK(esp_timer_create(&idle_timer_args, &idle_timer_));
  
@@ -1043,7 +1075,7 @@ index fb4d483..23e394d 100644
          power_save_timer_->SetEnabled(true);
      }
  
-@@ -747,9 +1573,14 @@ private:
+@@ -747,9 +1605,14 @@ private:
      // deadline on, so this one path serves both stages.
      void WakeFromIdle() {
          if (soft_sleep_active_) {
@@ -1058,7 +1090,7 @@ index fb4d483..23e394d 100644
          GetBacklight()->RestoreBrightness();
      }
  
-@@ -757,7 +1588,9 @@ private:
+@@ -757,7 +1620,9 @@ private:
          if (!StageRequestStillCurrent(generation)) {
              return;
          }
@@ -1069,7 +1101,7 @@ index fb4d483..23e394d 100644
              return;
          }
          if (!Application::GetInstance().CanEnterSleepMode() || !IdleForAtLeast(kSoftSleepSeconds)) {
-@@ -869,7 +1702,9 @@ private:
+@@ -869,7 +1734,9 @@ private:
          if (!StageRequestStillCurrent(generation)) {
              return;
          }
@@ -1080,7 +1112,7 @@ index fb4d483..23e394d 100644
              return;
          }
          // Never fire while the device is back in a conversation, and never fire on
-@@ -1129,9 +1964,54 @@ public:
+@@ -1129,9 +1996,54 @@ public:
          InitializeCodecI2c();
          InitializeSpi();
          InitializeDisplay();

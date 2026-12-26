@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 enum class PassportEyeStyle : uint8_t {
@@ -97,6 +98,23 @@ private:
     lv_obj_t* trans_sub_label_ = nullptr;
     bool trans_visible_ = false;
     int64_t trans_until_ms_ = 0;
+
+    // Stage 5: Full-bleed Matte Minimalist Desk Clock (240x320 overlay, giant rounded-bar digits)
+    lv_obj_t* clock_stage_ = nullptr;
+    lv_obj_t* clock_date_label_ = nullptr;
+    lv_obj_t* clock_bat_label_ = nullptr;
+    lv_obj_t* clock_segs_[4][7] = {};
+    lv_obj_t* clock_sec_track_ = nullptr;
+    lv_obj_t* clock_sec_fill_ = nullptr;
+    lv_obj_t* clock_footer_left_ = nullptr;
+    lv_obj_t* clock_sec_label_ = nullptr;
+    bool clock_visible_ = false;
+    int64_t last_clock_update_ms_ = 0;
+    int clock_bat_pct_ = -1;
+    bool clock_wifi_ok_ = false;
+    bool has_cached_weather_ = false;
+    int cached_weather_temp_c_ = 0;
+    std::string cached_weather_cond_;
 
     // Fullscreen white flashlight overlay
     lv_obj_t* flashlight_overlay_ = nullptr;
@@ -278,11 +296,11 @@ private:
             if (weather_visible_) {
                 lv_obj_add_flag(eye_stage_, LV_OBJ_FLAG_HIDDEN);
                 lv_obj_add_flag(timer_stage_, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(weather_stage_, LV_OBJ_FLAG_HIDDEN);
+                    lv_obj_clear_flag(weather_stage_, LV_OBJ_FLAG_HIDDEN);
             } else if (timer_visible_) {
                 lv_obj_add_flag(eye_stage_, LV_OBJ_FLAG_HIDDEN);
                 lv_obj_add_flag(weather_stage_, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(timer_stage_, LV_OBJ_FLAG_HIDDEN);
+                    lv_obj_clear_flag(timer_stage_, LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(timer_stage_, LV_OBJ_FLAG_HIDDEN);
                 lv_obj_add_flag(weather_stage_, LV_OBJ_FLAG_HIDDEN);
@@ -293,6 +311,16 @@ private:
                 if (msg && msg[0] != '\0') {
                     lv_obj_clear_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
                 }
+            }
+        }
+        if (clock_stage_) {
+            bool show_clock = clock_visible_ && !trans_visible_ && !weather_visible_ && !timer_visible_ && !flashlight_on_;
+            if (show_clock) {
+                lv_obj_clear_flag(clock_stage_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_move_foreground(clock_stage_);
+                if (flashlight_overlay_) lv_obj_move_foreground(flashlight_overlay_);
+            } else {
+                lv_obj_add_flag(clock_stage_, LV_OBJ_FLAG_HIDDEN);
             }
         }
         if (emoji_box_) {
@@ -375,6 +403,7 @@ private:
         if (trans_zh_label_) {
             lv_obj_set_style_text_color(trans_zh_label_, main_c, 0);
         }
+        ApplyClockThemeUnlocked();
         if (trans_sub_label_) {
             lv_obj_set_style_text_color(trans_sub_label_, sub_c, 0);
         }
@@ -484,6 +513,7 @@ private:
         }
         ApplyPaletteForEmotion();
         ApplyTextContrastForStyleUnlocked();
+        if (clock_visible_) UpdateClockUiUnlocked(NowMs());
         RefreshActiveStageUnlocked();
     }
 
@@ -965,6 +995,118 @@ private:
         return true;
     }
 
+
+    struct ClockPalette {
+        uint32_t bg;
+        uint32_t digit_on;
+        uint32_t digit_ghost;
+        uint32_t muted;
+        uint32_t accent;
+        uint32_t track;
+    };
+
+    ClockPalette GetClockPalette() const {
+        if (style_ == PassportEyeStyle::kLightClean) {
+            return {0xF2EFE9, 0x1D2025, 0xE5E1D9, 0x7E8085, 0x4A5B70, 0xDDD8CF};
+        }
+        if (style_ == PassportEyeStyle::kCloudViolet) {
+            return {0x25273D, 0xF1EFF8, 0x30334D, 0x9BA0BF, 0xCFC6EC, 0x3A3D5C};
+        }
+        if (style_ == PassportEyeStyle::kMono) {
+            return {0x0A0A0B, 0xEAEAEF, 0x16161A, 0x686870, 0xC8C8CE, 0x202026};
+        }
+        // Midnight Slate (calm matte, ZERO neon!)
+        return {0x0D1117, 0xE5E9F0, 0x161D26, 0x647084, 0x8EAEC9, 0x1D2632};
+    }
+
+    void ApplyClockThemeUnlocked() {
+        if (!clock_stage_) return;
+        ClockPalette pal = GetClockPalette();
+        lv_obj_set_style_bg_color(clock_stage_, lv_color_hex(pal.bg), 0);
+        if (clock_date_label_) lv_obj_set_style_text_color(clock_date_label_, lv_color_hex(pal.muted), 0);
+        if (clock_bat_label_) lv_obj_set_style_text_color(clock_bat_label_, lv_color_hex(pal.muted), 0);
+        if (clock_sec_track_) lv_obj_set_style_bg_color(clock_sec_track_, lv_color_hex(pal.track), 0);
+        if (clock_sec_fill_) lv_obj_set_style_bg_color(clock_sec_fill_, lv_color_hex(pal.accent), 0);
+        if (clock_footer_left_) lv_obj_set_style_text_color(clock_footer_left_, lv_color_hex(pal.muted), 0);
+        if (clock_sec_label_) lv_obj_set_style_text_color(clock_sec_label_, lv_color_hex(pal.accent), 0);
+    }
+
+    // Segment bitmask: bit0=A(top), 1=B(tr), 2=C(br), 3=D(bot), 4=E(bl), 5=F(tl), 6=G(mid)
+    void SetDigitSegmentsUnlocked(int slot, int value, const ClockPalette& pal) {
+        static constexpr uint8_t kSegMask[10] = {
+            0x3F, // 0
+            0x06, // 1
+            0x5B, // 2
+            0x4F, // 3
+            0x66, // 4
+            0x6D, // 5
+            0x7D, // 6
+            0x07, // 7
+            0x7F, // 8
+            0x6F, // 9
+        };
+        uint8_t mask = (value >= 0 && value <= 9) ? kSegMask[value] : 0x40; // '-' if unsynced
+        for (int s = 0; s < 7; ++s) {
+            if (!clock_segs_[slot][s]) continue;
+            bool on = (mask & (1u << s)) != 0;
+            lv_obj_set_style_bg_color(clock_segs_[slot][s],
+                                      lv_color_hex(on ? pal.digit_on : pal.digit_ghost), 0);
+        }
+    }
+
+    void UpdateClockUiUnlocked(int64_t now_ms) {
+        (void)now_ms;
+        if (!clock_stage_) return;
+        ClockPalette pal = GetClockPalette();
+        ApplyClockThemeUnlocked();
+
+        time_t now_t = time(nullptr);
+        struct tm tm_info;
+        bool valid = (localtime_r(&now_t, &tm_info) != nullptr && (tm_info.tm_year + 1900) >= 2024);
+
+        static const char* kWk[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+        char date_buf[24];
+        char bat_buf[16];
+        char sec_buf[12];
+        int sec = 0;
+
+        if (valid) {
+            int wd = std::clamp(tm_info.tm_wday, 0, 6);
+            snprintf(date_buf, sizeof(date_buf), "%02d/%02d  %s", tm_info.tm_mon + 1, tm_info.tm_mday, kWk[wd]);
+            SetDigitSegmentsUnlocked(0, tm_info.tm_hour / 10, pal);
+            SetDigitSegmentsUnlocked(1, tm_info.tm_hour % 10, pal);
+            SetDigitSegmentsUnlocked(2, tm_info.tm_min / 10, pal);
+            SetDigitSegmentsUnlocked(3, tm_info.tm_min % 10, pal);
+            sec = tm_info.tm_sec;
+            snprintf(sec_buf, sizeof(sec_buf), "%02ds", sec);
+        } else {
+            snprintf(date_buf, sizeof(date_buf), "SYNCING");
+            for (int i = 0; i < 4; ++i) SetDigitSegmentsUnlocked(i, -1, pal);
+            snprintf(sec_buf, sizeof(sec_buf), "--s");
+        }
+
+        if (clock_bat_pct_ >= 0) {
+            snprintf(bat_buf, sizeof(bat_buf), "%d%%", clock_bat_pct_);
+        } else {
+            snprintf(bat_buf, sizeof(bat_buf), "--%%");
+        }
+
+        lv_label_set_text(clock_date_label_, date_buf);
+        lv_label_set_text(clock_bat_label_, bat_buf);
+        lv_label_set_text(clock_sec_label_, sec_buf);
+
+        int32_t fill_w = valid ? std::max<int32_t>(4, (sec * 162) / 59) : 28;
+        lv_obj_set_size(clock_sec_fill_, fill_w, 2);
+
+        if (has_cached_weather_) {
+            char wb[32];
+            snprintf(wb, sizeof(wb), "%dC  %s", cached_weather_temp_c_, cached_weather_cond_.c_str());
+            lv_label_set_text(clock_footer_left_, wb);
+        } else {
+            lv_label_set_text(clock_footer_left_, clock_wifi_ok_ ? "WI-FI" : "OFFLINE");
+        }
+    }
+
     void OnAnimTick() {
         if (!eye_stage_ || flashlight_on_) {
             return;
@@ -1004,6 +1146,14 @@ private:
                 lv_obj_set_style_arc_opa(timer_arc_, static_cast<lv_opa_t>(140 + p * 115), LV_PART_INDICATOR);
             } else if (timer_arc_) {
                 lv_obj_set_style_arc_opa(timer_arc_, LV_OPA_COVER, LV_PART_INDICATOR);
+            }
+            return;
+        }
+
+        if (clock_visible_) {
+            if (now - last_clock_update_ms_ >= 250) {
+                last_clock_update_ms_ = now;
+                UpdateClockUiUnlocked(now);
             }
             return;
         }
@@ -1353,6 +1503,100 @@ private:
 
         lv_obj_add_flag(trans_stage_, LV_OBJ_FLAG_HIDDEN);
 
+        // === Stage 5: Full-bleed Matte Minimalist Desk Clock (240x320) ===
+        clock_stage_ = lv_obj_create(lv_screen_active());
+        lv_obj_set_size(clock_stage_, LV_HOR_RES, LV_VER_RES);
+        lv_obj_set_pos(clock_stage_, 0, 0);
+        lv_obj_set_style_radius(clock_stage_, 0, 0);
+        lv_obj_set_style_border_width(clock_stage_, 0, 0);
+        lv_obj_set_style_pad_all(clock_stage_, 0, 0);
+        lv_obj_set_style_bg_color(clock_stage_, lv_color_hex(0x0D1117), 0);
+        lv_obj_set_style_bg_opa(clock_stage_, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(clock_stage_, LV_OBJ_FLAG_SCROLLABLE);
+
+        // Top quiet header (date left, battery right)
+        clock_date_label_ = lv_label_create(clock_stage_);
+        lv_obj_set_style_text_font(clock_date_label_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(clock_date_label_, lv_color_hex(0x647084), 0);
+        lv_label_set_text(clock_date_label_, "SYNCING");
+        lv_obj_align(clock_date_label_, LV_ALIGN_TOP_LEFT, 24, 18);
+
+        clock_bat_label_ = lv_label_create(clock_stage_);
+        lv_obj_set_style_text_font(clock_bat_label_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(clock_bat_label_, lv_color_hex(0x647084), 0);
+        lv_label_set_text(clock_bat_label_, "--%");
+        lv_obj_align(clock_bat_label_, LV_ALIGN_TOP_RIGHT, -24, 18);
+
+        // Giant crisp geometric digits: 72x98 each, 13px rounded capsule stroke, 18px gap
+        // Total block width = 72 + 18 + 72 = 162 px (centered: x0 = 39)
+        const int32_t dw = 72;
+        const int32_t dh = 98;
+        const int32_t st = 13;
+        const int32_t hpad = 3;
+        const int32_t vseg_h = (dh - 3 * st) / 2 + 2;
+        const int32_t hseg_w = dw - 2 * hpad - 6;
+        const int32_t slot_x[4] = {39, 129, 39, 129};
+        const int32_t slot_y[4] = {48, 48, 170, 170};
+
+        for (int slot = 0; slot < 4; ++slot) {
+            int32_t ox = slot_x[slot];
+            int32_t oy = slot_y[slot];
+            struct SegRect { int32_t x, y, w, h; } rects[7] = {
+                {ox + hpad + 3, oy,                       hseg_w, st},     // A top
+                {ox + dw - st,  oy + st - 1,              st,     vseg_h}, // B top-right
+                {ox + dw - st,  oy + dh / 2 + 5,          st,     vseg_h}, // C bot-right
+                {ox + hpad + 3, oy + dh - st,             hseg_w, st},     // D bot
+                {ox,            oy + dh / 2 + 5,          st,     vseg_h}, // E bot-left
+                {ox,            oy + st - 1,              st,     vseg_h}, // F top-left
+                {ox + hpad + 3, oy + (dh - st) / 2,       hseg_w, st},     // G mid
+            };
+            for (int s = 0; s < 7; ++s) {
+                lv_obj_t* seg = lv_obj_create(clock_stage_);
+                lv_obj_set_pos(seg, rects[s].x, rects[s].y);
+                lv_obj_set_size(seg, rects[s].w, rects[s].h);
+                lv_obj_set_style_radius(seg, st / 2, 0);
+                lv_obj_set_style_border_width(seg, 0, 0);
+                lv_obj_set_style_pad_all(seg, 0, 0);
+                lv_obj_set_style_bg_color(seg, lv_color_hex(0x161D26), 0);
+                lv_obj_remove_flag(seg, LV_OBJ_FLAG_SCROLLABLE);
+                clock_segs_[slot][s] = seg;
+            }
+        }
+
+        // Sleek 162x2 hairline seconds progress bar cleanly dividing HH and MM
+        clock_sec_track_ = lv_obj_create(clock_stage_);
+        lv_obj_set_pos(clock_sec_track_, 39, 157);
+        lv_obj_set_size(clock_sec_track_, 162, 2);
+        lv_obj_set_style_radius(clock_sec_track_, 1, 0);
+        lv_obj_set_style_border_width(clock_sec_track_, 0, 0);
+        lv_obj_set_style_pad_all(clock_sec_track_, 0, 0);
+        lv_obj_set_style_bg_color(clock_sec_track_, lv_color_hex(0x1D2632), 0);
+        lv_obj_remove_flag(clock_sec_track_, LV_OBJ_FLAG_SCROLLABLE);
+
+        clock_sec_fill_ = lv_obj_create(clock_sec_track_);
+        lv_obj_set_pos(clock_sec_fill_, 0, 0);
+        lv_obj_set_size(clock_sec_fill_, 28, 2);
+        lv_obj_set_style_radius(clock_sec_fill_, 1, 0);
+        lv_obj_set_style_border_width(clock_sec_fill_, 0, 0);
+        lv_obj_set_style_pad_all(clock_sec_fill_, 0, 0);
+        lv_obj_set_style_bg_color(clock_sec_fill_, lv_color_hex(0x8EAEC9), 0);
+        lv_obj_remove_flag(clock_sec_fill_, LV_OBJ_FLAG_SCROLLABLE);
+
+        // Bottom quiet metadata row
+        clock_footer_left_ = lv_label_create(clock_stage_);
+        lv_obj_set_style_text_font(clock_footer_left_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(clock_footer_left_, lv_color_hex(0x647084), 0);
+        lv_label_set_text(clock_footer_left_, "WI-FI");
+        lv_obj_align(clock_footer_left_, LV_ALIGN_BOTTOM_LEFT, 24, -18);
+
+        clock_sec_label_ = lv_label_create(clock_stage_);
+        lv_obj_set_style_text_font(clock_sec_label_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(clock_sec_label_, lv_color_hex(0x8EAEC9), 0);
+        lv_label_set_text(clock_sec_label_, "00s");
+        lv_obj_align(clock_sec_label_, LV_ALIGN_BOTTOM_RIGHT, -24, -18);
+
+        lv_obj_add_flag(clock_stage_, LV_OBJ_FLAG_HIDDEN);
+
         // Fullscreen white flashlight overlay
         flashlight_overlay_ = lv_obj_create(lv_screen_active());
         lv_obj_set_size(flashlight_overlay_, LV_HOR_RES, LV_VER_RES);
@@ -1597,6 +1841,9 @@ public:
         snprintf(range_buf, sizeof(range_buf), "H %d   L %d", high_c, low_c);
         lv_label_set_text(w_range_label_, range_buf);
 
+        has_cached_weather_ = true;
+        cached_weather_temp_c_ = temp_c;
+        cached_weather_cond_ = cond_zh;
         ApplyTextContrastForStyleUnlocked();
         trans_visible_ = false;
         weather_visible_ = true;
@@ -1755,6 +2002,53 @@ public:
             lv_obj_update_layout(trans_stage_);
             ESP_LOGI("TransCard", "fallback ellipse applied, final_h=%ld", (long)total_content_h());
         }
+    }
+
+    void SetClockMeta(int bat_pct, bool wifi_ok) {
+        DisplayLockGuard lock(this);
+        clock_bat_pct_ = bat_pct;
+        clock_wifi_ok_ = wifi_ok;
+        if (clock_visible_) {
+            UpdateClockUiUnlocked(NowMs());
+        }
+    }
+
+    void SetClockVisible(bool visible, int bat_pct = -1, bool wifi_ok = false) {
+        if (!setup_ui_called_ || !clock_stage_) {
+            return;
+        }
+        DisplayLockGuard lock(this);
+        if (bat_pct >= 0) clock_bat_pct_ = bat_pct;
+        clock_wifi_ok_ = wifi_ok;
+        clock_visible_ = visible;
+        if (visible) {
+            boot_active_.store(false, std::memory_order_release);
+            UpdateBootRingUnlocked(false, 0, 0, 0, 0);
+            trans_visible_ = false;
+            weather_visible_ = false;
+            last_clock_update_ms_ = NowMs();
+            UpdateClockUiUnlocked(last_clock_update_ms_);
+        }
+        ApplyTextContrastForStyleUnlocked();
+        RefreshActiveStageUnlocked();
+    }
+
+    bool IsClockVisible() const {
+        return clock_visible_;
+    }
+
+    bool ToggleDeskClock(int bat_pct, bool wifi_ok) {
+        bool next = !clock_visible_;
+        SetClockVisible(next, bat_pct, wifi_ok);
+        return next;
+    }
+
+    bool DismissClockVisual() {
+        if (!setup_ui_called_ || !clock_visible_) {
+            return false;
+        }
+        SetClockVisible(false);
+        return true;
     }
 
     bool DismissTranslationVisual() {

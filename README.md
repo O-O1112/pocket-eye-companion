@@ -10,7 +10,8 @@ A calm, expressive AI companion firmware enhancement and optional desktop bridge
 
 ## Highlights / 功能特色
 
-- **Option C Boot Animation + Melody (v1.1.0)**: Glowing orb bounces twice, splits with elastic squash-and-stretch into twin capsule eyes, blinks, smiles with a theme-colored halo bloom (`2.30 s`, 30 FPS), beat-synced to a warm `24 kHz` Opus `Fmaj9` boot melody (`sfx_ai_boot.ogg`, `9.9 KB`). Press any key to skip.
+- **Full-Bleed Matte Desk Clock (v1.2.0)**: Edge-to-edge `240×320` overlay with giant crisp geometric rounded-bar digits (`72×98 px` per digit, stacked `HH` / `MM`), subtle hairline seconds bar, quiet date/battery/weather footer, and 4 calm desaturated matte palettes (zero neon!). Double-click **OK** to toggle; press **OK** to return to eyes; double-click **UP** to preview themes live; or ask aloud via `self.passport.set_clock`.
+- **Option C Boot Animation + Melody (v1.1.0)**: Glowing orb bounces twice, splits with elastic squash-and-stretch into twin capsule eyes, blinks, smiles, and blooms a theme-colored halo ring (`2.30 s`, 30 FPS), beat-synced to a warm `24 kHz` Opus `Fmaj9` boot melody (`sfx_ai_boot.ogg`, `9.9 KB`). Press any key to skip.
 - **4 Eye Visual Themes**: `cyber` (dark cyan), `cloud` (soft violet cloud), `light` (daylight blue), and `mono` (minimal black/white/gray).
 - **Ear-Friendly Custom SFX Packs**: Warm low-passed `air` v3 (`24 kHz / 40 kbps / 60 ms`, `<= 3.1 kHz` roll-off) and crisp `classic` packs, with voice interaction cues (`listen start`, `listen stop`, `reply start`), NVS-persisted toggle and pack selection.
 - **Glanceable Everyday Cards**: Countdown & Pomodoro circular arc ring, animated weather card (sunny, partly cloudy, cloudy, rain, storm, snow), and large bilingual translation card (`OK` to dismiss).
@@ -27,7 +28,7 @@ A calm, expressive AI companion firmware enhancement and optional desktop bridge
 | :--- | :--- | :--- | :--- | :--- |
 | **UP** | Volume +10 | Cycle 4 eye themes | Emotion demo | Brightness (`20/50/80/100%`) |
 | **DOWN** | Volume -10 | Sleep / wake screen | Flashlight | Mute (or close flashlight) |
-| **OK** | Talk / stop / close card | Status card | Reboot (replay boot anim) | **Wi-Fi Setup Menu** |
+| **OK** | Talk / stop / close card | Toggle **Desk Clock** | Reboot (replay boot anim) | **Wi-Fi Setup Menu** |
 
 During boot animation, press **any key** to skip immediately. During soft sleep, the first key press wakes the device without triggering its action.
 

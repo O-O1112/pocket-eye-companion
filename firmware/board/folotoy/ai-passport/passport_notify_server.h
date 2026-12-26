@@ -121,6 +121,15 @@ private:
     static constexpr uint16_t kPort = 8787;
     static constexpr size_t kMaxBodyLen = 512;
 
+    static void Utf8TrimToBytes(std::string& s, size_t max_bytes) {
+        if (s.size() <= max_bytes) return;
+        size_t cut = max_bytes;
+        while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) {
+            --cut;
+        }
+        s.resize(cut);
+    }
+
     static bool IsPrivateIpv4(uint32_t addr_host_order) {
         if ((addr_host_order & 0xFF000000u) == 0x7F000000u) return true;  // 127.0.0.0/8
         if ((addr_host_order & 0xFF000000u) == 0x0A000000u) return true;  // 10.0.0.0/8
@@ -180,10 +189,11 @@ private:
         }
         std::string raw(req->content_len, '\0');
         int received = 0;
+        int timeouts = 0;
         while (received < req->content_len) {
             int n = httpd_req_recv(req, raw.data() + received, req->content_len - received);
             if (n <= 0) {
-                if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+                if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts <= 3) {
                     continue;
                 }
                 httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Receive failed");
@@ -202,11 +212,11 @@ private:
         NotifyPayload payload;
         if (auto* t = cJSON_GetObjectItem(root, "title"); cJSON_IsString(t) && t->valuestring) {
             payload.title = t->valuestring;
-            if (payload.title.size() > 64) payload.title.resize(64);
+            Utf8TrimToBytes(payload.title, 64);
         }
         if (auto* b = cJSON_GetObjectItem(root, "body"); cJSON_IsString(b) && b->valuestring) {
             payload.body = b->valuestring;
-            if (payload.body.size() > 160) payload.body.resize(160);
+            Utf8TrimToBytes(payload.body, 160);
         }
         if (auto* s = cJSON_GetObjectItem(root, "sound"); cJSON_IsString(s) && s->valuestring) {
             payload.sound = s->valuestring;

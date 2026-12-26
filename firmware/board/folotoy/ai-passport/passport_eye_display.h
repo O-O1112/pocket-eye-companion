@@ -24,6 +24,52 @@ enum class PassportEyeStyle : uint8_t {
     kMono = 3,        // Minimal black, white, and cool gray monochrome theme
 };
 
+struct PassportPalette {
+    uint32_t bg;
+    uint32_t bg_grad;
+    uint32_t surface;
+    uint32_t surface_hi;
+    uint32_t border;
+    uint32_t text;
+    uint32_t muted;
+    uint32_t accent;
+    uint32_t accent_fg;
+    uint32_t eye_top;
+    uint32_t eye_bot;
+    uint32_t ghost;
+    uint32_t ok;
+    uint32_t warn;
+};
+
+static inline const PassportPalette& GetPassportPalette(PassportEyeStyle s) {
+    static constexpr PassportPalette kSlate = {
+        0x0D1117, 0x0D1117, 0x161D26, 0x1F2A38, 0x263241,
+        0xE5E9F0, 0x6F7D91, 0x8EAEC9, 0x0D1117,
+        0xB6CFE4, 0x6E95B8, 0x161D26, 0x72B896, 0xC98A6B,
+    };
+    static constexpr PassportPalette kDusk = {
+        0x25273D, 0x1E2034, 0x30334D, 0x3B3F60, 0x44486D,
+        0xF1EFF8, 0x9BA0BF, 0xC7BEEB, 0x25273D,
+        0xF1EFF8, 0xD2CCF0, 0x30334D, 0x89C4A7, 0xD69A87,
+    };
+    static constexpr PassportPalette kPaper = {
+        0xF2EFE9, 0xF2EFE9, 0xE6E2DA, 0xD8D3C9, 0xCFC9BE,
+        0x1D2025, 0x74777E, 0x4A5B70, 0xF2EFE9,
+        0x3C4B5E, 0x25303E, 0xE5E1D9, 0x3D7A5E, 0xA8574A,
+    };
+    static constexpr PassportPalette kMono = {
+        0x0A0A0B, 0x0A0A0B, 0x16161A, 0x222228, 0x2E2E36,
+        0xEAEAEF, 0x72727B, 0xC8C8CE, 0x0A0A0B,
+        0xEAEAEF, 0xA8A8B2, 0x16161A, 0x9BBBA8, 0xC9908A,
+    };
+    switch (s) {
+        case PassportEyeStyle::kCloudViolet: return kDusk;
+        case PassportEyeStyle::kLightClean:  return kPaper;
+        case PassportEyeStyle::kMono:        return kMono;
+        default:                             return kSlate;
+    }
+}
+
 enum class WeatherKind : uint8_t {
     kSunny = 0,
     kPartlyCloudy,
@@ -67,7 +113,8 @@ private:
     lv_obj_t* timer_sub_label_ = nullptr;
     bool timer_visible_ = false;
     bool timer_urgent_ = false;
-    uint32_t timer_accent_hex_ = 0x35F2FF;
+    uint32_t timer_accent_hex_ = 0x8EAEC9;
+    uint8_t timer_mode_kind_ = 0;  // 0=countdown, 1=focus, 2=break
 
     // Stage 3: Animated Weather Card
     lv_obj_t* weather_stage_ = nullptr;
@@ -157,42 +204,22 @@ private:
     }
 
     lv_color_t BackdropColor() const {
-        if (style_ == PassportEyeStyle::kLightClean) {
-            return lv_color_hex(0xF2F5FA);
-        }
-        if (style_ == PassportEyeStyle::kCloudViolet) {
-            return lv_color_hex(0x6D7BFF);
-        }
-        if (style_ == PassportEyeStyle::kMono) {
-            return lv_color_hex(0x0D0D0F);
-        }
-        return lv_color_hex(0x000000);
+        return lv_color_hex(GetPassportPalette(style_).bg);
     }
 
     lv_color_t MaskColor() const {
         if (style_ == PassportEyeStyle::kCloudViolet) {
-            return lv_color_hex(0x7B88FF);
+            return lv_color_hex(GetPassportPalette(style_).surface);
         }
         return BackdropColor();
     }
 
     lv_color_t PrimaryTextColor() const {
-        return (style_ == PassportEyeStyle::kLightClean)
-                   ? lv_color_hex(0x162033)
-                   : lv_color_hex(0xFFFFFF);
+        return lv_color_hex(GetPassportPalette(style_).text);
     }
 
     lv_color_t SecondaryTextColor() const {
-        if (style_ == PassportEyeStyle::kLightClean) {
-            return lv_color_hex(0x4F6280);
-        }
-        if (style_ == PassportEyeStyle::kCloudViolet) {
-            return lv_color_hex(0xE8EBFF);
-        }
-        if (style_ == PassportEyeStyle::kMono) {
-            return lv_color_hex(0x9A9AA3);
-        }
-        return lv_color_hex(0x9BB0C9);
+        return lv_color_hex(GetPassportPalette(style_).muted);
     }
 
     static bool IsPureAscii(const std::string& s) {
@@ -247,9 +274,10 @@ private:
         if (!container_) {
             return;
         }
-        if (style_ == PassportEyeStyle::kCloudViolet) {
-            lv_obj_set_style_bg_color(container_, lv_color_hex(0x7280FF), 0);
-            lv_obj_set_style_bg_grad_color(container_, lv_color_hex(0x4E5EF2), 0);
+        const auto& pal = GetPassportPalette(style_);
+        if (pal.bg != pal.bg_grad) {
+            lv_obj_set_style_bg_color(container_, lv_color_hex(pal.bg), 0);
+            lv_obj_set_style_bg_grad_color(container_, lv_color_hex(pal.bg_grad), 0);
             lv_obj_set_style_bg_grad_dir(container_, LV_GRAD_DIR_VER, 0);
             if (top_bar_) {
                 lv_obj_set_style_bg_opa(top_bar_, LV_OPA_TRANSP, 0);
@@ -338,15 +366,16 @@ private:
         if (timer_sub_label_) {
             lv_obj_set_style_text_color(timer_sub_label_, sub_c, 0);
         }
+        const auto& tpal = GetPassportPalette(style_);
+        timer_accent_hex_ = timer_urgent_ ? tpal.warn
+                           : (timer_mode_kind_ == 1 ? tpal.warn
+                              : (timer_mode_kind_ == 2 ? tpal.ok : tpal.accent));
         if (timer_arc_) {
-            lv_color_t track = (style_ == PassportEyeStyle::kLightClean)
-                                   ? lv_color_hex(0xD3DFEE)
-                                   : (style_ == PassportEyeStyle::kCloudViolet
-                                          ? lv_color_hex(0x5260DD)
-                                          : (style_ == PassportEyeStyle::kMono
-                                                 ? lv_color_hex(0x26262B)
-                                                 : lv_color_hex(0x1B2636)));
-            lv_obj_set_style_arc_color(timer_arc_, track, LV_PART_MAIN);
+            lv_obj_set_style_arc_color(timer_arc_, lv_color_hex(tpal.surface_hi), LV_PART_MAIN);
+            lv_obj_set_style_arc_color(timer_arc_, lv_color_hex(timer_accent_hex_), LV_PART_INDICATOR);
+        }
+        if (timer_mode_label_) {
+            lv_obj_set_style_text_color(timer_mode_label_, lv_color_hex(timer_accent_hex_), 0);
         }
 
         if (w_temp_label_) {
@@ -364,13 +393,7 @@ private:
         if (w_range_label_) {
             lv_obj_set_style_text_color(w_range_label_, main_c, 0);
         }
-        lv_color_t pill_bg = (style_ == PassportEyeStyle::kLightClean)
-                                 ? lv_color_hex(0xDDE7F4)
-                                 : (style_ == PassportEyeStyle::kCloudViolet
-                                        ? lv_color_hex(0x5564E0)
-                                        : (style_ == PassportEyeStyle::kMono
-                                               ? lv_color_hex(0x222228)
-                                               : lv_color_hex(0x162232)));
+        lv_color_t pill_bg = lv_color_hex(GetPassportPalette(style_).surface);
         if (w_range_pill_) {
             lv_obj_set_style_bg_color(w_range_pill_, pill_bg, 0);
         }
@@ -378,26 +401,14 @@ private:
             lv_obj_set_style_bg_color(trans_lang_pill_, pill_bg, 0);
         }
         if (trans_lang_label_) {
-            lv_color_t accent = (style_ == PassportEyeStyle::kLightClean)
-                                    ? lv_color_hex(0x0066CC)
-                                    : (style_ == PassportEyeStyle::kCloudViolet
-                                           ? lv_color_hex(0xFFFFFF)
-                                           : (style_ == PassportEyeStyle::kMono
-                                                  ? lv_color_hex(0xD8D8E0)
-                                                  : lv_color_hex(0x35F2FF)));
+            lv_color_t accent = lv_color_hex(GetPassportPalette(style_).accent);
             lv_obj_set_style_text_color(trans_lang_label_, accent, 0);
         }
         if (trans_main_label_) {
             lv_obj_set_style_text_color(trans_main_label_, main_c, 0);
         }
         if (trans_div_) {
-            lv_color_t div_c = (style_ == PassportEyeStyle::kLightClean)
-                                   ? lv_color_hex(0xB8CBE3)
-                                   : (style_ == PassportEyeStyle::kCloudViolet
-                                          ? lv_color_hex(0x9FA9FF)
-                                          : (style_ == PassportEyeStyle::kMono
-                                                 ? lv_color_hex(0x3A3A44)
-                                                 : lv_color_hex(0x28405C)));
+            lv_color_t div_c = lv_color_hex(GetPassportPalette(style_).border);
             lv_obj_set_style_bg_color(trans_div_, div_c, 0);
         }
         if (trans_zh_label_) {
@@ -417,62 +428,27 @@ private:
         lv_color_t bot_col;
         lv_color_t glow_col;
 
-        if (style_ == PassportEyeStyle::kCloudViolet) {
-            top_col = lv_color_hex(0xFFFFFF);
-            bot_col = lv_color_hex(0xE8EEFF);
-            glow_col = lv_color_hex(0xFFFFFF);
-            if (emotion_ == "angry") {
-                top_col = lv_color_hex(0xFFE0E0);
-                bot_col = lv_color_hex(0xFF9999);
-            } else if (emotion_ == "loving" || emotion_ == "kissy") {
-                top_col = lv_color_hex(0xFFF0F8);
-                bot_col = lv_color_hex(0xFFC2E2);
+        const auto& pal = GetPassportPalette(style_);
+        top_col = lv_color_hex(pal.eye_top);
+        bot_col = lv_color_hex(pal.eye_bot);
+        glow_col = lv_color_hex(pal.accent);
+        if (emotion_ == "angry") {
+            top_col = lv_color_hex(pal.warn);
+            bot_col = lv_color_hex(pal.warn);
+            glow_col = lv_color_hex(pal.warn);
+        } else if (emotion_ == "loving" || emotion_ == "kissy") {
+            if (style_ == PassportEyeStyle::kLightClean) {
+                top_col = lv_color_hex(0xB85C7E);
+                bot_col = lv_color_hex(0x8C3D5C);
+                glow_col = lv_color_hex(0xB85C7E);
+            } else {
+                top_col = lv_color_hex(0xE0B4C8);
+                bot_col = lv_color_hex(0xB8829C);
+                glow_col = lv_color_hex(0xD2A0B8);
             }
-        } else if (style_ == PassportEyeStyle::kLightClean) {
-            top_col = lv_color_hex(0x00A4F5);
-            bot_col = lv_color_hex(0x0058CC);
-            glow_col = lv_color_hex(0x33AAFF);
-            if (emotion_ == "angry") {
-                top_col = lv_color_hex(0xFF4433);
-                bot_col = lv_color_hex(0xCC1122);
-                glow_col = lv_color_hex(0xFF5533);
-            } else if (emotion_ == "loving" || emotion_ == "kissy") {
-                top_col = lv_color_hex(0xFF55AA);
-                bot_col = lv_color_hex(0xDD2277);
-                glow_col = lv_color_hex(0xFF77BB);
-            }
-        } else if (style_ == PassportEyeStyle::kMono) {
-            top_col = lv_color_hex(0xF2F2F4);
-            bot_col = lv_color_hex(0xB8B8C0);
-            glow_col = lv_color_hex(0xD0D0D8);
-            if (emotion_ == "angry") {
-                top_col = lv_color_hex(0xFFFFFF);
-                bot_col = lv_color_hex(0x8E8E96);
-            } else if (emotion_ == "sad" || emotion_ == "crying") {
-                top_col = lv_color_hex(0xC6C6CC);
-                bot_col = lv_color_hex(0x6E6E75);
-            }
-        } else {
-            top_col = lv_color_hex(0x38F4FF);
-            bot_col = lv_color_hex(0x0084FF);
-            glow_col = lv_color_hex(0x00D8FF);
-            if (emotion_ == "angry") {
-                top_col = lv_color_hex(0xFF6B3D);
-                bot_col = lv_color_hex(0xE61E32);
-                glow_col = lv_color_hex(0xFF4522);
-            } else if (emotion_ == "sad" || emotion_ == "crying") {
-                top_col = lv_color_hex(0x66B8FF);
-                bot_col = lv_color_hex(0x2855CC);
-                glow_col = lv_color_hex(0x3B7DFF);
-            } else if (emotion_ == "loving" || emotion_ == "kissy") {
-                top_col = lv_color_hex(0xFF88CC);
-                bot_col = lv_color_hex(0xEE3388);
-                glow_col = lv_color_hex(0xFF66B2);
-            } else if (emotion_ == "happy" || emotion_ == "laughing" || emotion_ == "funny") {
-                top_col = lv_color_hex(0x55FFEA);
-                bot_col = lv_color_hex(0x00B8FF);
-                glow_col = lv_color_hex(0x33FFEE);
-            }
+        } else if (emotion_ == "sad" || emotion_ == "crying") {
+            top_col = lv_color_hex(pal.muted);
+            bot_col = lv_color_hex(pal.eye_bot);
         }
 
         auto style_eye = [&](lv_obj_t* eye) {
@@ -481,9 +457,9 @@ private:
             lv_obj_set_style_bg_grad_dir(eye, LV_GRAD_DIR_VER, 0);
             lv_obj_set_style_shadow_color(eye, glow_col, 0);
             lv_obj_set_style_shadow_width(
-                eye, style_ == PassportEyeStyle::kMono ? 8 : (style_ == PassportEyeStyle::kCloudViolet ? 10 : 14), 0);
+                eye, style_ == PassportEyeStyle::kMono ? 0 : (style_ == PassportEyeStyle::kCloudViolet ? 4 : 6), 0);
             lv_obj_set_style_shadow_opa(
-                eye, style_ == PassportEyeStyle::kMono ? LV_OPA_20 : (style_ == PassportEyeStyle::kLightClean ? LV_OPA_30 : LV_OPA_50), 0);
+                eye, style_ == PassportEyeStyle::kMono ? LV_OPA_TRANSP : (style_ == PassportEyeStyle::kLightClean ? LV_OPA_20 : LV_OPA_30), 0);
         };
         style_eye(left_eye_);
         style_eye(right_eye_);
@@ -635,39 +611,91 @@ private:
         return a + (b - a) * t;
     }
 
+    struct EyeCache {
+        int32_t ix = -9999, iy = -9999, iw = -1, ih = -1, irad = -1;
+        bool top_vis = true;
+        int32_t top_w = -1, top_h = -1, top_x = -9999, top_y = -9999;
+        bool bot_vis = true;
+        int32_t bot_w = -1, bot_h = -1, bot_x = -9999, bot_y = -9999;
+    };
+    EyeCache eye_cache_[2];
+    int32_t last_cloud_y_ = -9999;
+    bool last_ring_vis_ = false;
+    int32_t last_ring_d_ = -1, last_ring_bw_ = -1, last_ring_y_ = -9999;
+    lv_opa_t last_ring_opa_ = 0;
+    uint32_t last_ring_color_ = 0xFFFFFFFFu;
+
     void ApplyEyeGeometry(lv_obj_t* eye,
                           lv_obj_t* top_lid, lv_obj_t* bot_mask,
                           float cx, float cy, float w, float h, float rad,
                           float top_lid_ratio, float bot_smile_ratio) {
+        int slot = (eye == right_eye_) ? 1 : 0;
+        EyeCache& c = eye_cache_[slot];
         int32_t iw = std::max<int32_t>(8, static_cast<int32_t>(std::lround(w)));
         int32_t ih = std::max<int32_t>(4, static_cast<int32_t>(std::lround(h)));
         int32_t irad = std::clamp<int32_t>(static_cast<int32_t>(std::lround(rad)), 2, std::min(iw, ih) / 2);
         int32_t ix = static_cast<int32_t>(std::lround(cx));
         int32_t iy = static_cast<int32_t>(std::lround(cy));
 
-        lv_obj_set_size(eye, iw, ih);
-        lv_obj_set_style_radius(eye, irad, 0);
-        lv_obj_align(eye, LV_ALIGN_CENTER, ix, iy);
-
-        if (top_lid_ratio > 0.03f && ih > 12) {
-            int32_t lid_h = static_cast<int32_t>(ih * top_lid_ratio);
-            lv_obj_clear_flag(top_lid, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_size(top_lid, iw + 8, lid_h + 4);
-            lv_obj_align(top_lid, LV_ALIGN_CENTER, ix, iy - ih / 2 + lid_h / 2 - 2);
-        } else {
-            lv_obj_add_flag(top_lid, LV_OBJ_FLAG_HIDDEN);
+        if (iw != c.iw || ih != c.ih) {
+            lv_obj_set_size(eye, iw, ih);
+            c.iw = iw;
+            c.ih = ih;
+        }
+        if (irad != c.irad) {
+            lv_obj_set_style_radius(eye, irad, 0);
+            c.irad = irad;
+        }
+        if (ix != c.ix || iy != c.iy) {
+            lv_obj_align(eye, LV_ALIGN_CENTER, ix, iy);
+            c.ix = ix;
+            c.iy = iy;
         }
 
-        if (bot_smile_ratio > 0.05f && ih > 16) {
+        bool top_vis = (top_lid_ratio > 0.03f && ih > 12);
+        if (top_vis) {
+            int32_t lid_h = static_cast<int32_t>(ih * top_lid_ratio);
+            int32_t tw = iw + 8, th = lid_h + 4;
+            int32_t ty = iy - ih / 2 + lid_h / 2 - 2;
+            if (!c.top_vis) {
+                lv_obj_clear_flag(top_lid, LV_OBJ_FLAG_HIDDEN);
+                c.top_vis = true;
+            }
+            if (tw != c.top_w || th != c.top_h) {
+                lv_obj_set_size(top_lid, tw, th);
+                c.top_w = tw; c.top_h = th;
+            }
+            if (ty != c.top_y || ix != c.top_x) {
+                lv_obj_align(top_lid, LV_ALIGN_CENTER, ix, ty);
+                c.top_y = ty; c.top_x = ix;
+            }
+        } else if (c.top_vis) {
+            lv_obj_add_flag(top_lid, LV_OBJ_FLAG_HIDDEN);
+            c.top_vis = false;
+        }
+
+        bool bot_vis = (bot_smile_ratio > 0.05f && ih > 16);
+        if (bot_vis) {
             int32_t mw = iw + 12;
             int32_t mh = ih;
             int32_t lift = static_cast<int32_t>(ih * (0.85f - bot_smile_ratio * 0.55f));
-            lv_obj_clear_flag(bot_mask, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_size(bot_mask, mw, mh);
-            lv_obj_set_style_radius(bot_mask, LV_RADIUS_CIRCLE, 0);
-            lv_obj_align(bot_mask, LV_ALIGN_CENTER, ix, iy + lift);
-        } else {
+            int32_t by = iy + lift;
+            if (!c.bot_vis) {
+                lv_obj_clear_flag(bot_mask, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_style_radius(bot_mask, LV_RADIUS_CIRCLE, 0);
+                c.bot_vis = true;
+            }
+            if (mw != c.bot_w || mh != c.bot_h) {
+                lv_obj_set_size(bot_mask, mw, mh);
+                c.bot_w = mw; c.bot_h = mh;
+            }
+            if (by != c.bot_y || ix != c.bot_x) {
+                lv_obj_align(bot_mask, LV_ALIGN_CENTER, ix, by);
+                c.bot_y = by; c.bot_x = ix;
+            }
+        } else if (c.bot_vis) {
             lv_obj_add_flag(bot_mask, LV_OBJ_FLAG_HIDDEN);
+            c.bot_vis = false;
         }
     }
 
@@ -810,24 +838,44 @@ private:
     }
 
     uint32_t BootRingColorHex() const {
-        if (style_ == PassportEyeStyle::kCloudViolet) return 0xFFFFFF;
-        if (style_ == PassportEyeStyle::kLightClean) return 0x008CFF;
-        if (style_ == PassportEyeStyle::kMono) return 0xE2E2E8;
-        return 0x38F4FF;
+        return GetPassportPalette(style_).accent;
     }
 
     void UpdateBootRingUnlocked(bool visible, int32_t diameter, lv_opa_t opa, int32_t border_w, int32_t y_off) {
         if (!boot_ring_) return;
-        if (!visible || opa < 4 || diameter < 8) {
-            lv_obj_add_flag(boot_ring_, LV_OBJ_FLAG_HIDDEN);
+        bool show = visible && opa >= 4 && diameter >= 8;
+        if (!show) {
+            if (last_ring_vis_) {
+                lv_obj_add_flag(boot_ring_, LV_OBJ_FLAG_HIDDEN);
+                last_ring_vis_ = false;
+            }
             return;
         }
-        lv_obj_clear_flag(boot_ring_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_size(boot_ring_, diameter, diameter);
-        lv_obj_set_style_border_width(boot_ring_, border_w, 0);
-        lv_obj_set_style_border_color(boot_ring_, lv_color_hex(BootRingColorHex()), 0);
-        lv_obj_set_style_border_opa(boot_ring_, opa, 0);
-        lv_obj_align(boot_ring_, LV_ALIGN_CENTER, 0, y_off);
+        uint32_t rc = BootRingColorHex();
+        if (!last_ring_vis_) {
+            lv_obj_clear_flag(boot_ring_, LV_OBJ_FLAG_HIDDEN);
+            last_ring_vis_ = true;
+        }
+        if (rc != last_ring_color_) {
+            lv_obj_set_style_border_color(boot_ring_, lv_color_hex(rc), 0);
+            last_ring_color_ = rc;
+        }
+        if (diameter != last_ring_d_) {
+            lv_obj_set_size(boot_ring_, diameter, diameter);
+            last_ring_d_ = diameter;
+        }
+        if (border_w != last_ring_bw_) {
+            lv_obj_set_style_border_width(boot_ring_, border_w, 0);
+            last_ring_bw_ = border_w;
+        }
+        if (opa != last_ring_opa_) {
+            lv_obj_set_style_border_opa(boot_ring_, opa, 0);
+            last_ring_opa_ = opa;
+        }
+        if (y_off != last_ring_y_) {
+            lv_obj_align(boot_ring_, LV_ALIGN_CENTER, 0, y_off);
+            last_ring_y_ = y_off;
+        }
     }
 
     // Option C: Glowing orb bounces twice -> splits with squash/stretch -> blink & halo bloom -> idle
@@ -989,8 +1037,11 @@ private:
         UpdateBootRingUnlocked(ring_vis, ring_d, ring_opa, ring_bw, ring_y);
 
         if (style_ == PassportEyeStyle::kCloudViolet && cloud_wrap_) {
-            float cb = std::sin(phase_ * 0.7f) * 3.0f;
-            lv_obj_align(cloud_wrap_, LV_ALIGN_CENTER, 0, static_cast<int32_t>(std::lround(cb)) - 4);
+            int32_t cy = static_cast<int32_t>(std::lround(std::sin(phase_ * 0.7f) * 3.0f)) - 4;
+            if (cy != last_cloud_y_) {
+                lv_obj_align(cloud_wrap_, LV_ALIGN_CENTER, 0, cy);
+                last_cloud_y_ = cy;
+            }
         }
         return true;
     }
@@ -1006,17 +1057,8 @@ private:
     };
 
     ClockPalette GetClockPalette() const {
-        if (style_ == PassportEyeStyle::kLightClean) {
-            return {0xF2EFE9, 0x1D2025, 0xE5E1D9, 0x7E8085, 0x4A5B70, 0xDDD8CF};
-        }
-        if (style_ == PassportEyeStyle::kCloudViolet) {
-            return {0x25273D, 0xF1EFF8, 0x30334D, 0x9BA0BF, 0xCFC6EC, 0x3A3D5C};
-        }
-        if (style_ == PassportEyeStyle::kMono) {
-            return {0x0A0A0B, 0xEAEAEF, 0x16161A, 0x686870, 0xC8C8CE, 0x202026};
-        }
-        // Midnight Slate (calm matte, ZERO neon!)
-        return {0x0D1117, 0xE5E9F0, 0x161D26, 0x647084, 0x8EAEC9, 0x1D2632};
+        const auto& p = GetPassportPalette(style_);
+        return {p.bg, p.text, p.ghost, p.muted, p.accent, p.surface_hi};
     }
 
     void ApplyClockThemeUnlocked() {
@@ -1116,7 +1158,7 @@ private:
         }
 
         int64_t now = NowMs();
-        phase_ += 0.10f;
+        phase_ += 0.15f;
         if (phase_ > 628.3f) {
             phase_ -= 628.3f;
         }
@@ -1185,7 +1227,7 @@ private:
         }
 
         target_ = ComputeTargetPose(now);
-        float alpha = (now < blink_end_ms_) ? 0.58f : 0.24f;
+        float alpha = (now < blink_end_ms_) ? 0.72f : 0.34f;
 
         cur_.lx = Lerp(cur_.lx, target_.lx, alpha);
         cur_.ly = Lerp(cur_.ly, target_.ly, alpha);
@@ -1199,10 +1241,10 @@ private:
         cur_.rh = Lerp(cur_.rh, target_.rh, alpha);
         cur_.rrad = Lerp(cur_.rrad, target_.rrad, alpha);
 
-        cur_.top_lid_l = Lerp(cur_.top_lid_l, target_.top_lid_l, 0.22f);
-        cur_.top_lid_r = Lerp(cur_.top_lid_r, target_.top_lid_r, 0.22f);
-        cur_.bot_smile_l = Lerp(cur_.bot_smile_l, target_.bot_smile_l, 0.22f);
-        cur_.bot_smile_r = Lerp(cur_.bot_smile_r, target_.bot_smile_r, 0.22f);
+        cur_.top_lid_l = Lerp(cur_.top_lid_l, target_.top_lid_l, 0.31f);
+        cur_.top_lid_r = Lerp(cur_.top_lid_r, target_.top_lid_r, 0.31f);
+        cur_.bot_smile_l = Lerp(cur_.bot_smile_l, target_.bot_smile_l, 0.31f);
+        cur_.bot_smile_r = Lerp(cur_.bot_smile_r, target_.bot_smile_r, 0.31f);
 
         ApplyEyeGeometry(left_eye_, left_top_lid_, left_bot_mask_,
                          cur_.lx, cur_.ly, cur_.lw, cur_.lh, cur_.lrad,
@@ -1212,8 +1254,11 @@ private:
                          cur_.top_lid_r, cur_.bot_smile_r);
 
         if (style_ == PassportEyeStyle::kCloudViolet && cloud_wrap_) {
-            int32_t cy = static_cast<int32_t>(std::lround(target_.cloud_offset));
-            lv_obj_align(cloud_wrap_, LV_ALIGN_CENTER, 0, cy - 4);
+            int32_t cy = static_cast<int32_t>(std::lround(target_.cloud_offset)) - 4;
+            if (cy != last_cloud_y_) {
+                lv_obj_align(cloud_wrap_, LV_ALIGN_CENTER, 0, cy);
+                last_cloud_y_ = cy;
+            }
         }
     }
 
@@ -1253,11 +1298,11 @@ private:
 
         cloud_wrap_ = MakeTransparentBox(eye_stage_, 190, 170);
         static const struct { int32_t x, y, d; uint32_t c1, c2; } kCloudLobes[5] = {
-            {  0, -30, 86, 0xB4AAFF, 0x8B96FF },
-            {-38, -10, 82, 0xA5A0FF, 0x8590FF },
-            { 38, -10, 82, 0x9CA2FF, 0x808DFF },
-            {-26,  24, 78, 0x939EFF, 0x7D8BFF },
-            { 26,  24, 78, 0x8D9BFF, 0x7B8AFF },
+            {  0, -30, 86, 0x44486D, 0x353858 },
+            {-38, -10, 82, 0x3F4366, 0x333654 },
+            { 38, -10, 82, 0x3B3F60, 0x30334D },
+            {-26,  24, 78, 0x383C5B, 0x2E314A },
+            { 26,  24, 78, 0x363A58, 0x2D3048 },
         };
         for (int i = 0; i < 5; ++i) {
             lv_obj_t* lobe = lv_obj_create(cloud_wrap_);
@@ -1274,7 +1319,7 @@ private:
         lv_obj_set_size(cloud_core, 126, 108);
         lv_obj_set_style_radius(cloud_core, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_width(cloud_core, 0, 0);
-        lv_obj_set_style_bg_color(cloud_core, lv_color_hex(0x7B88FF), 0);
+        lv_obj_set_style_bg_color(cloud_core, lv_color_hex(0x30334D), 0);
         lv_obj_center(cloud_core);
 
         auto make_pill = [&](lv_obj_t* parent) {
@@ -1291,7 +1336,7 @@ private:
         lv_obj_set_style_radius(boot_ring_, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(boot_ring_, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(boot_ring_, 2, 0);
-        lv_obj_set_style_border_color(boot_ring_, lv_color_hex(0x38F4FF), 0);
+        lv_obj_set_style_border_color(boot_ring_, lv_color_hex(GetPassportPalette(style_).accent), 0);
         lv_obj_set_style_border_opa(boot_ring_, LV_OPA_TRANSP, 0);
         lv_obj_set_style_pad_all(boot_ring_, 0, 0);
         lv_obj_remove_flag(boot_ring_, LV_OBJ_FLAG_SCROLLABLE);
@@ -1304,6 +1349,10 @@ private:
         right_top_lid_ = make_pill(eye_stage_);
         left_bot_mask_ = make_pill(eye_stage_);
         right_bot_mask_ = make_pill(eye_stage_);
+        lv_obj_add_flag(left_top_lid_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(right_top_lid_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(left_bot_mask_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(right_bot_mask_, LV_OBJ_FLAG_HIDDEN);
 
         // === Stage 2: Timer / Pomodoro Arc Ring ===
         timer_stage_ = MakeTransparentBox(emoji_box_, 200, 172);
@@ -1319,14 +1368,14 @@ private:
         lv_obj_set_style_arc_width(timer_arc_, 10, LV_PART_INDICATOR);
         lv_obj_set_style_arc_rounded(timer_arc_, true, LV_PART_INDICATOR);
         lv_obj_set_style_arc_color(timer_arc_, lv_color_hex(0x1B2636), LV_PART_MAIN);
-        lv_obj_set_style_arc_color(timer_arc_, lv_color_hex(0x35F2FF), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(timer_arc_, lv_color_hex(GetPassportPalette(style_).accent), LV_PART_INDICATOR);
         lv_obj_set_style_bg_opa(timer_arc_, LV_OPA_TRANSP, LV_PART_KNOB);
         lv_obj_set_style_pad_all(timer_arc_, 0, LV_PART_KNOB);
         lv_obj_remove_flag(timer_arc_, LV_OBJ_FLAG_CLICKABLE);
 
         timer_mode_label_ = lv_label_create(timer_stage_);
         lv_obj_set_style_text_font(timer_mode_label_, &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_color(timer_mode_label_, lv_color_hex(0x35F2FF), 0);
+        lv_obj_set_style_text_color(timer_mode_label_, lv_color_hex(GetPassportPalette(style_).accent), 0);
         lv_label_set_text(timer_mode_label_, "TIMER");
         lv_obj_align(timer_mode_label_, LV_ALIGN_CENTER, 0, -32);
 
@@ -1468,7 +1517,7 @@ private:
         lv_label_set_long_mode(trans_lang_label_, LV_LABEL_LONG_DOT);
         lv_obj_set_style_max_width(trans_lang_label_, 192, 0);
         lv_obj_set_style_text_font(trans_lang_label_, &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_color(trans_lang_label_, lv_color_hex(0x35F2FF), 0);
+        lv_obj_set_style_text_color(trans_lang_label_, lv_color_hex(GetPassportPalette(style_).accent), 0);
         lv_label_set_text(trans_lang_label_, "TRANSLATE");
 
         trans_main_label_ = lv_label_create(trans_stage_);
@@ -1617,7 +1666,7 @@ private:
         AdvanceBootAnimUnlocked(boot_start_ms_);
 
         if (!anim_timer_) {
-            anim_timer_ = lv_timer_create(AnimTimerCb, 33, this);
+            anim_timer_ = lv_timer_create(AnimTimerCb, 50, this);
         }
     }
 
@@ -1684,6 +1733,10 @@ public:
             }
         }
         ApplyVisualsUnlocked();
+    }
+
+    const PassportPalette& ActivePalette() const {
+        return GetPassportPalette(style_);
     }
 
     std::string CycleEyeStyle() {
@@ -1794,21 +1847,25 @@ public:
         lv_label_set_text(timer_time_label_, tbuf);
 
         timer_urgent_ = (remaining_sec <= 10 && remaining_sec > 0);
+        const auto& pal = GetPassportPalette(style_);
         const char* mode_title = "TIMER";
         const char* mode_sub = "COUNTDOWN";
-        uint32_t accent = 0x35F2FF;
+        timer_mode_kind_ = 0;
+        uint32_t accent = pal.accent;
 
         if (mode == "pomodoro_focus") {
             mode_title = "POMODORO";
             mode_sub = "FOCUS";
-            accent = 0xFF5A4E;
+            timer_mode_kind_ = 1;
+            accent = pal.warn;
         } else if (mode == "pomodoro_break") {
             mode_title = "BREAK";
             mode_sub = "RELAX";
-            accent = 0x34E89E;
+            timer_mode_kind_ = 2;
+            accent = pal.ok;
         }
         if (timer_urgent_) {
-            accent = 0xFF4522;
+            accent = pal.warn;
         }
         timer_accent_hex_ = accent;
 
@@ -1972,14 +2029,6 @@ public:
         };
 
         int32_t dbg_h0 = total_content_h();
-        ESP_LOGI("TransCard", "pair='%s' trans='%s'(%u) zh='%s'(%u) read='%s'(%u) h0=%ld main=%ldx%ld zh=%ldx%ld sub=%ldx%ld",
-                 badge.c_str(), translated.c_str(), (unsigned)translated.size(),
-                 chinese.c_str(), (unsigned)chinese.size(),
-                 reading.c_str(), (unsigned)reading.size(),
-                 (long)dbg_h0,
-                 (long)lv_obj_get_width(trans_main_label_), (long)lv_obj_get_height(trans_main_label_),
-                 (long)lv_obj_get_width(trans_zh_label_), (long)lv_obj_get_height(trans_zh_label_),
-                 (long)lv_obj_get_width(trans_sub_label_), (long)lv_obj_get_height(trans_sub_label_));
         if (dbg_h0 > 254) {
             lv_obj_set_style_pad_row(trans_stage_, 4, 0);
             lv_obj_set_style_pad_ver(trans_stage_, 4, 0);
@@ -2000,7 +2049,6 @@ public:
                 lv_obj_set_height(trans_sub_label_, 48);
             }
             lv_obj_update_layout(trans_stage_);
-            ESP_LOGI("TransCard", "fallback ellipse applied, final_h=%ld", (long)total_content_h());
         }
     }
 

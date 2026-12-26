@@ -1,8 +1,41 @@
 diff --git a/main/application.cc b/main/application.cc
-index 634cf6f..18050e2 100644
+index 634cf6f..3331e1f 100644
 --- a/main/application.cc
 +++ b/main/application.cc
-@@ -721,6 +721,13 @@ void Application::InitializeProtocol() {
+@@ -110,6 +110,16 @@ void Application::Initialize() {
+     auto codec = board.GetAudioCodec();
+     audio_service_.Initialize(codec);
+     audio_service_.Start();
++    if (auto boot_cue = board.GetVoiceCueSound(Board::VoiceCue::kBootStart);
++        !boot_cue.empty()) {
++        audio_service_.PlaySound(boot_cue);
++        // Let the boot melody finish before CheckAssetsVersion() stalls SPI flash (~250ms)
++        int waited_ms = 0;
++        while (!audio_service_.IsPlaybackIdle() && waited_ms < 2200) {
++            vTaskDelay(pdMS_TO_TICKS(20));
++            waited_ms += 20;
++        }
++    }
+     ESP_LOGI(TAG, "After board/audio init");
+     SystemInfo::PrintHeapStats();
+ 
+@@ -413,8 +423,13 @@ void Application::HandleActivationDoneEvent() {
+ 
+     if (!has_error) {
+         Schedule([this]() {
+-            // Play the success sound to indicate the device is ready
+-            audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
++            auto ready_cue = Board::GetInstance().GetVoiceCueSound(Board::VoiceCue::kBootReady);
++            if (!ready_cue.empty()) {
++                audio_service_.PlaySound(ready_cue);
++            } else {
++                // Play the success sound to indicate the device is ready
++                audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
++            }
+         });
+     }
+ }
+@@ -721,6 +736,13 @@ void Application::InitializeProtocol() {
                              audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
                          }
                          audio_service_.ResetDecoder();
@@ -16,7 +49,7 @@ index 634cf6f..18050e2 100644
                      }
                      std::lock_guard<std::mutex> lock(tts_buffer_mutex_);
                      if (epoch != tts_epoch_ || !tts_start_pending_) {
-@@ -934,6 +941,10 @@ void Application::HandleToggleChatEvent() {
+@@ -934,6 +956,10 @@ void Application::HandleToggleChatEvent() {
      } else if (state == kDeviceStateSpeaking) {
          AbortSpeaking(kAbortReasonNone);
      } else if (state == kDeviceStateListening) {
@@ -27,7 +60,7 @@ index 634cf6f..18050e2 100644
          protocol_->CloseAudioChannel();
      }
  }
-@@ -1007,6 +1018,10 @@ void Application::HandleStopListeningEvent() {
+@@ -1007,6 +1033,10 @@ void Application::HandleStopListeningEvent() {
          if (protocol_) {
              protocol_->SendStopListening();
          }
@@ -38,7 +71,7 @@ index 634cf6f..18050e2 100644
          SetDeviceState(kDeviceStateIdle);
      }
  }
-@@ -1378,8 +1393,12 @@ void Application::StartListeningAudio() {
+@@ -1378,8 +1408,12 @@ void Application::StartListeningAudio() {
  
      ConfigureWakeWordForListening();
  
@@ -54,10 +87,10 @@ index 634cf6f..18050e2 100644
          audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
      }
 diff --git a/main/boards/common/board.h b/main/boards/common/board.h
-index 2f6db78..8d46d2f 100644
+index 2f6db78..f48c433 100644
 --- a/main/boards/common/board.h
 +++ b/main/boards/common/board.h
-@@ -83,6 +83,15 @@ public:
+@@ -83,6 +83,17 @@ public:
      virtual void StartNetwork() = 0;
      virtual void SetNetworkEventCallback(NetworkEventCallback callback) { (void)callback; }
      virtual const char* GetNetworkStateIcon() = 0;
@@ -65,6 +98,8 @@ index 2f6db78..8d46d2f 100644
 +        kListenStart,
 +        kListenStop,
 +        kReplyStart,
++        kBootStart,
++        kBootReady,
 +    };
 +    virtual std::string_view GetVoiceCueSound(VoiceCue cue) {
 +        (void)cue;
@@ -74,7 +109,7 @@ index 2f6db78..8d46d2f 100644
      // Whether the board wired the deep sleep power-off stage
      // (PowerSaveTimer::SetDeepSleepOnShutdown). Gates the "deep_sleep" web
 diff --git a/main/boards/folotoy/ai-passport/ai_passport_board.cc b/main/boards/folotoy/ai-passport/ai_passport_board.cc
-index fb4d483..2f55c35 100644
+index fb4d483..562a563 100644
 --- a/main/boards/folotoy/ai-passport/ai_passport_board.cc
 +++ b/main/boards/folotoy/ai-passport/ai_passport_board.cc
 @@ -1,5 +1,7 @@
@@ -99,7 +134,7 @@ index fb4d483..2f55c35 100644
  
  #include <atomic>
  
-@@ -26,6 +34,49 @@
+@@ -26,6 +34,53 @@
  #include <freertos/FreeRTOS.h>
  #include <freertos/task.h>
  
@@ -129,6 +164,8 @@ index fb4d483..2f55c35 100644
 +DECLARE_SFX(sfx_ai_toggle_on, AI_TOGGLE_ON)
 +DECLARE_SFX(sfx_ai_toggle_off, AI_TOGGLE_OFF)
 +DECLARE_SFX(sfx_ai_boot, AI_BOOT)
++DECLARE_SFX(sfx_ai_vol_up, AI_VOL_UP)
++DECLARE_SFX(sfx_ai_vol_down, AI_VOL_DOWN)
 +#undef DECLARE_SFX
 +}  // namespace PassportSfx
 +
@@ -144,12 +181,14 @@ index fb4d483..2f55c35 100644
 +    kToggleOn,
 +    kToggleOff,
 +    kBoot,
++    kVolUp,
++    kVolDown,
 +};
 +
  #define TAG "AiPassport"
  
  // Physical keys share one ADC pin through a resistor ladder (see config.h).
-@@ -230,7 +281,20 @@ private:
+@@ -230,7 +285,20 @@ private:
      i2c_master_bus_handle_t codec_i2c_bus_;
      PassportAdcButton* adc_button_[kAdcButtonNum];
      adc_oneshot_unit_handle_t adc_handle_ = nullptr;
@@ -171,7 +210,7 @@ index fb4d483..2f55c35 100644
      esp_lcd_panel_handle_t panel_ = nullptr;
      Cw2017BatteryMonitor* battery_;
      // Board-owned handle for the terminal ES8311 suspend sequence. The codec has
-@@ -329,7 +393,275 @@ private:
+@@ -329,7 +397,282 @@ private:
          battery_->Initialize();
      }
  
@@ -215,11 +254,12 @@ index fb4d483..2f55c35 100644
 +            return;
 +        }
 +        auto state = Application::GetInstance().GetDeviceState();
-+        if (!force && state != kDeviceStateIdle) {
++        if (!force && (state == kDeviceStateListening || state == kDeviceStateSpeaking ||
++                       state == kDeviceStateAudioTesting || state == kDeviceStateNotifying)) {
 +            return;
 +        }
 +        int64_t now_us = esp_timer_get_time();
-+        if (!force && (now_us - last_sfx_us_) < 120000) {
++        if (!force && (now_us - last_sfx_us_) < 80000) {
 +            return;
 +        }
 +        last_sfx_us_ = now_us;
@@ -240,6 +280,8 @@ index fb4d483..2f55c35 100644
 +                case SfxEvent::kToggleOn:   return PassportSfx::AI_TOGGLE_ON;
 +                case SfxEvent::kToggleOff:  return PassportSfx::AI_TOGGLE_OFF;
 +                case SfxEvent::kBoot:       return PassportSfx::AI_BOOT;
++                case SfxEvent::kVolUp:      return PassportSfx::AI_VOL_UP;
++                case SfxEvent::kVolDown:    return PassportSfx::AI_VOL_DOWN;
 +            }
 +        }
 +        switch (ev) {
@@ -254,6 +296,8 @@ index fb4d483..2f55c35 100644
 +            case SfxEvent::kToggleOn:   return PassportSfx::TOGGLE_ON;
 +            case SfxEvent::kToggleOff:  return PassportSfx::TOGGLE_OFF;
 +            case SfxEvent::kBoot:       return PassportSfx::AI_BOOT;
++            case SfxEvent::kVolUp:      return PassportSfx::AI_VOL_UP;
++            case SfxEvent::kVolDown:    return PassportSfx::AI_VOL_DOWN;
 +        }
 +        return PassportSfx::AI_CLICK;
 +    }
@@ -270,6 +314,8 @@ index fb4d483..2f55c35 100644
 +            case VoiceCue::kListenStart: return ResolveSfx(SfxEvent::kToggleOn);
 +            case VoiceCue::kListenStop:  return ResolveSfx(SfxEvent::kToggleOff);
 +            case VoiceCue::kReplyStart:  return ResolveSfx(SfxEvent::kClick);
++            case VoiceCue::kBootStart:   return PassportSfx::AI_BOOT;
++            case VoiceCue::kBootReady:   return ResolveSfx(SfxEvent::kCard);
 +        }
 +        return {};
 +    }
@@ -379,7 +425,7 @@ index fb4d483..2f55c35 100644
 +        }
 +        if (screen_off_) {
 +            WakeFromActivity();
-+            PlaySfxEvent(SfxEvent::kBoot);
++            PlaySfxEvent(SfxEvent::kWake, true);
 +            GetDisplay()->ShowNotification("Screen On", 1500);
 +        } else {
 +            PlaySfxEvent(SfxEvent::kSleep);
@@ -447,12 +493,17 @@ index fb4d483..2f55c35 100644
          auto codec = GetAudioCodec();
          auto volume = codec->output_volume() + delta;
          if (volume > 100) {
-@@ -339,18 +671,418 @@ private:
+@@ -339,18 +682,425 @@ private:
              volume = 0;
          }
          codec->SetOutputVolume(volume);
-+        if (volume > 0) {
-+            PlaySfxEvent(SfxEvent::kClick);
++        if (sfx_enabled_ && volume > 0) {
++            int64_t now_us = esp_timer_get_time();
++            if ((now_us - last_sfx_us_) >= 45000) {
++                last_sfx_us_ = now_us;
++                Application::GetInstance().PlaySound(
++                    ResolveSfx(delta > 0 ? SfxEvent::kVolUp : SfxEvent::kVolDown));
++            }
 +        }
          GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume));
      }
@@ -814,7 +865,7 @@ index fb4d483..2f55c35 100644
 +            "self.passport.play_sound",
 +            "Play a UI sound effect on the AI Passport speaker. Supported values: "
 +            "'click', 'style', 'card', 'timer_start', 'timer_done', 'sleep', 'wake', 'demo', "
-+            "'toggle_on', 'toggle_off', 'popup', 'success', 'alert', 'vibration', 'low_battery'.",
++            "'toggle_on', 'toggle_off', 'boot', 'popup', 'success', 'alert', 'vibration', 'low_battery'.",
 +            PropertyList({Property("sound", kPropertyTypeString)}),
 +            [this](const PropertyList& props) -> ReturnValue {
 +                std::string s = props["sound"].value<std::string>();
@@ -839,8 +890,10 @@ index fb4d483..2f55c35 100644
 +                        PlaySfxEvent(SfxEvent::kToggleOn, true);
 +                    } else if (s == "toggle_off") {
 +                        PlaySfxEvent(SfxEvent::kToggleOff, true);
++                    } else if (s == "boot") {
++                        PlaySfxEvent(SfxEvent::kBoot, true);
 +                    } else if (s == "success") {
-+                        PlaySfx(Lang::Sounds::OGG_SUCCESS, true);
++                        PlaySfxEvent(SfxEvent::kTimerDone, true);
 +                    } else if (s == "alert" || s == "exclamation") {
 +                        PlaySfx(Lang::Sounds::OGG_EXCLAMATION, true);
 +                    } else if (s == "vibration" || s == "buzz") {
@@ -867,7 +920,7 @@ index fb4d483..2f55c35 100644
      // A live link is only needed by the ToggleChat() paths that would open the
      // audio channel. Provisioning is entered from kDeviceStateStarting and the
      // Wi-Fi-config screen uses the key to toggle the speaker test, so gating the
-@@ -434,24 +1166,63 @@ private:
+@@ -434,24 +1184,63 @@ private:
          auto up = adc_button_[kAdcButtonUp];
          up->OnClick([this]() {
              if (KeyEventsBlocked()) return;
@@ -876,14 +929,14 @@ index fb4d483..2f55c35 100644
 +                if (wifi_picker_ && wifi_picker_->IsActive()) { wifi_picker_->OnUp(1); return; }
 +                ChangeVolume(10);
 +            });
-         });
++        });
 +        up->OnDoubleClick([this]() {
 +            if (KeyEventsBlocked()) return;
 +            Application::GetInstance().Schedule([this]() {
 +                if (wifi_picker_ && wifi_picker_->IsActive()) { wifi_picker_->OnUp(2); return; }
 +                CycleEyeStyle();
 +            });
-+        });
+         });
 +        up->OnMultipleClick([this]() {
 +            if (KeyEventsBlocked()) return;
 +            Application::GetInstance().Schedule([this]() {
@@ -935,7 +988,7 @@ index fb4d483..2f55c35 100644
                  GetAudioCodec()->SetOutputVolume(0);
                  GetDisplay()->ShowNotification(Lang::Strings::MUTED);
              });
-@@ -461,18 +1232,58 @@ private:
+@@ -461,18 +1250,58 @@ private:
          ok->OnClick([this]() {
              if (KeyEventsBlocked()) return;
              Application::GetInstance().Schedule([this]() {
@@ -999,7 +1052,7 @@ index fb4d483..2f55c35 100644
  
          // Cancel the idle countdown on press-down rather than on click, so a key
          // held for a long press also wakes the screen and the CPU immediately.
-@@ -480,6 +1291,9 @@ private:
+@@ -480,6 +1309,9 @@ private:
          for (auto* button : adc_button_) {
              button->OnPressDown([this]() {
                  last_key_us_ = esp_timer_get_time();
@@ -1009,7 +1062,7 @@ index fb4d483..2f55c35 100644
                  // The press that brings the device out of soft sleep is dropped as
                  // a whole, long press included.
                  if (soft_sleep_active_) {
-@@ -569,10 +1383,22 @@ private:
+@@ -569,10 +1401,22 @@ private:
          esp_lcd_panel_disp_on_off(panel, true);
  
          panel_ = panel;
@@ -1036,7 +1089,7 @@ index fb4d483..2f55c35 100644
      }
  
      void WakeUpPowerSaveTimer() {
-@@ -739,6 +1565,38 @@ private:
+@@ -739,6 +1583,38 @@ private:
          };
          ESP_ERROR_CHECK(esp_timer_create(&idle_timer_args, &idle_timer_));
  
@@ -1075,7 +1128,7 @@ index fb4d483..2f55c35 100644
          power_save_timer_->SetEnabled(true);
      }
  
-@@ -747,9 +1605,14 @@ private:
+@@ -747,9 +1623,14 @@ private:
      // deadline on, so this one path serves both stages.
      void WakeFromIdle() {
          if (soft_sleep_active_) {
@@ -1090,7 +1143,7 @@ index fb4d483..2f55c35 100644
          GetBacklight()->RestoreBrightness();
      }
  
-@@ -757,7 +1620,9 @@ private:
+@@ -757,7 +1638,9 @@ private:
          if (!StageRequestStillCurrent(generation)) {
              return;
          }
@@ -1101,7 +1154,7 @@ index fb4d483..2f55c35 100644
              return;
          }
          if (!Application::GetInstance().CanEnterSleepMode() || !IdleForAtLeast(kSoftSleepSeconds)) {
-@@ -869,7 +1734,9 @@ private:
+@@ -869,7 +1752,9 @@ private:
          if (!StageRequestStillCurrent(generation)) {
              return;
          }
@@ -1112,7 +1165,7 @@ index fb4d483..2f55c35 100644
              return;
          }
          // Never fire while the device is back in a conversation, and never fire on
-@@ -1129,9 +1996,54 @@ public:
+@@ -1129,9 +2014,49 @@ public:
          InitializeCodecI2c();
          InitializeSpi();
          InitializeDisplay();
@@ -1134,11 +1187,11 @@ index fb4d483..2f55c35 100644
 +                ExitFlashlightIfOn();
 +                WakeFromActivity();
 +                if (p.sound == "done") {
-+                    PlaySfxEvent(SfxEvent::kTimerDone, true);
++                    PlaySfxEvent(SfxEvent::kTimerDone, false);
 +                } else if (p.sound == "wake") {
-+                    PlaySfxEvent(SfxEvent::kWake, true);
++                    PlaySfxEvent(SfxEvent::kWake, false);
 +                } else if (p.sound == "card") {
-+                    PlaySfxEvent(SfxEvent::kCard, true);
++                    PlaySfxEvent(SfxEvent::kCard, false);
 +                }
 +                std::string msg = p.title;
 +                if (!p.body.empty()) {
@@ -1159,11 +1212,6 @@ index fb4d483..2f55c35 100644
 +                return std::string(buf);
 +            });
 +        notify_server_->StartWhenConnected();
-+        Application::GetInstance().Schedule([this]() {
-+            if (sfx_enabled_ && GetAudioCodec()->output_volume() > 0) {
-+                PlaySfxEvent(SfxEvent::kWake);
-+            }
-+        });
      }
  
      virtual AudioCodec* GetAudioCodec() override {

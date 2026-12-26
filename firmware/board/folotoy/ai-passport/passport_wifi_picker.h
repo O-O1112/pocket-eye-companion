@@ -4,6 +4,7 @@
 #include "application.h"
 #include "display/lvgl_display/lvgl_display.h"
 #include "display/lvgl_display/lvgl_theme.h"
+#include "passport_eye_display.h"
 
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -315,10 +316,14 @@ private:
         lv_obj_set_style_radius(overlay_, 0, 0);
         lv_obj_set_style_border_width(overlay_, 0, 0);
         lv_obj_set_style_pad_all(overlay_, 6, 0);
-        lv_obj_set_style_bg_color(overlay_, lv_color_hex(0x12141A), 0);
+        lv_obj_set_style_bg_color(overlay_, lv_color_hex(ActivePal().bg), 0);
         lv_obj_set_style_bg_opa(overlay_, LV_OPA_COVER, 0);
         lv_obj_remove_flag(overlay_, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_move_foreground(overlay_);
+    }
+
+    const PassportPalette& ActivePal() const {
+        return static_cast<PassportEyeDisplay*>(display_)->ActivePalette();
     }
 
     lv_obj_t* MakeLabel(lv_obj_t* parent, const char* txt, const lv_font_t* font, uint32_t hex) {
@@ -334,8 +339,9 @@ private:
         lv_obj_set_size(row, w, h);
         lv_obj_set_style_radius(row, 8, 0);
         lv_obj_set_style_border_width(row, 1, 0);
-        lv_obj_set_style_border_color(row, lv_color_hex(active ? 0x8C9EFF : 0x262B38), 0);
-        lv_obj_set_style_bg_color(row, lv_color_hex(active ? 0x23283A : 0x191C24), 0);
+        const auto& pal = ActivePal();
+        lv_obj_set_style_border_color(row, lv_color_hex(active ? pal.accent : pal.border), 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(active ? pal.surface_hi : pal.surface), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_pad_hor(row, 8, 0);
         lv_obj_set_style_pad_ver(row, 2, 0);
@@ -352,6 +358,8 @@ private:
             return;
         }
         lv_obj_clean(overlay_);
+        const auto& pal = ActivePal();
+        lv_obj_set_style_bg_color(overlay_, lv_color_hex(pal.bg), 0);
         const lv_font_t* cjk = GetCjkFont();
         Page p = page_.load(std::memory_order_acquire);
 
@@ -360,7 +368,7 @@ private:
             lv_obj_set_flex_align(overlay_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(overlay_, 10, 0);
 
-            MakeLabel(overlay_, "Wi-Fi 設定", cjk, 0xA8B4FF);
+            MakeLabel(overlay_, "Wi-Fi 設定", cjk, pal.accent);
             static const char* kMenuItems[3] = {
                 "1. 本機掃描輸入",
                 "2. 手機熱點配網",
@@ -369,11 +377,11 @@ private:
             for (int i = 0; i < 3; ++i) {
                 lv_obj_t* row = MakeRow(overlay_, 216, 46, i == menu_idx_);
                 lv_obj_t* lbl = MakeLabel(row, kMenuItems[i], cjk,
-                                          i == menu_idx_ ? 0xF0F3FA : 0xAEB7CB);
+                                          i == menu_idx_ ? pal.text : pal.muted);
                 lv_obj_center(lbl);
             }
             lv_obj_t* hint = MakeLabel(overlay_, "UP/DN 選 OK 確認",
-                                       cjk, 0x7D859B);
+                                       cjk, pal.muted);
             lv_obj_set_width(hint, 224);
             lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
         } else if (p == Page::kScanning) {
@@ -381,15 +389,15 @@ private:
             lv_obj_set_flex_align(overlay_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(overlay_, 12, 0);
 
-            MakeLabel(overlay_, "掃描 2.4G Wi-Fi", cjk, 0xA8B4FF);
-            MakeLabel(overlay_, "搜尋中...", cjk, 0xE8ECF5);
-            MakeLabel(overlay_, "長按 OK 可取消", cjk, 0x7D859B);
+            MakeLabel(overlay_, "掃描 2.4G Wi-Fi", cjk, pal.accent);
+            MakeLabel(overlay_, "搜尋中...", cjk, pal.text);
+            MakeLabel(overlay_, "長按 OK 可取消", cjk, pal.muted);
         } else if (p == Page::kApList) {
             lv_obj_set_flex_flow(overlay_, LV_FLEX_FLOW_COLUMN);
             lv_obj_set_flex_align(overlay_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(overlay_, 5, 0);
 
-            MakeLabel(overlay_, "選擇 Wi-Fi (2.4G)", cjk, 0xA8B4FF);
+            MakeLabel(overlay_, "選擇 Wi-Fi (2.4G)", cjk, pal.accent);
             int total = static_cast<int>(aps_.size()) + 2;
             int start = 0;
             if (ap_idx_ >= kMaxVisibleAps) {
@@ -404,50 +412,47 @@ private:
                     const char* bars = (ap.rssi >= -55) ? "||||" :
                                        (ap.rssi >= -67) ? "|||" :
                                        (ap.rssi >= -78) ? "||" : "|";
-                    std::string line = ap.ssid;
-                    if (line.size() > 16) {
-                        line = line.substr(0, 15) + "..";
-                    }
+                    std::string line = Utf8Truncate(ap.ssid, 15);
                     lv_obj_t* name_lbl = MakeLabel(row, line.c_str(), &lv_font_montserrat_14,
-                                                   sel ? 0xF0F3FA : 0xC4CCDE);
+                                                   sel ? pal.text : pal.text);
                     lv_obj_align(name_lbl, LV_ALIGN_LEFT_MID, 0, 0);
                     char meta[24];
                     snprintf(meta, sizeof(meta), "%s %s", ap.open ? "O" : "*", bars);
                     lv_obj_t* rssi_lbl = MakeLabel(row, meta, &lv_font_montserrat_14,
-                                                   sel ? 0x9EADFF : 0x7D859B);
+                                                   sel ? pal.accent : pal.muted);
                     lv_obj_align(rssi_lbl, LV_ALIGN_RIGHT_MID, 0, 0);
                 } else if (i == static_cast<int>(aps_.size())) {
-                    lv_obj_t* lbl = MakeLabel(row, "重新掃描", cjk, sel ? 0xA8B4FF : 0x9AA4BC);
+                    lv_obj_t* lbl = MakeLabel(row, "重新掃描", cjk, sel ? pal.accent : pal.muted);
                     lv_obj_center(lbl);
                 } else {
-                    lv_obj_t* lbl = MakeLabel(row, "返回選單", cjk, sel ? 0xF0F3FA : 0x9AA4BC);
+                    lv_obj_t* lbl = MakeLabel(row, "返回選單", cjk, sel ? pal.text : pal.muted);
                     lv_obj_center(lbl);
                 }
             }
             if (aps_.empty()) {
-                MakeLabel(overlay_, "未發現 2.4G 網路", cjk, 0xE2A478);
+                MakeLabel(overlay_, "未發現 2.4G 網路", cjk, pal.warn);
             }
-            MakeLabel(overlay_, "長按OK返回", cjk, 0x7D859B);
+            MakeLabel(overlay_, "長按OK返回", cjk, pal.muted);
         } else if (p == Page::kPassword) {
             lv_obj_set_flex_flow(overlay_, LV_FLEX_FLOW_COLUMN);
             lv_obj_set_flex_align(overlay_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(overlay_, 5, 0);
 
             std::string title = selected_ssid_;
-            if (title.size() > 18) title = title.substr(0, 17) + "..";
+            title = Utf8Truncate(title, 17);
             static const char* kPgTag[4] = {"[abc]", "[ABC]", "[123]", "[!@#]"};
             std::string hdr = title + " " + kPgTag[kb_page_];
-            MakeLabel(overlay_, hdr.c_str(), &lv_font_montserrat_14, 0xA8B4FF);
+            MakeLabel(overlay_, hdr.c_str(), &lv_font_montserrat_14, pal.accent);
 
             lv_obj_t* box = MakeRow(overlay_, 222, 34, false);
-            lv_obj_set_style_bg_color(box, lv_color_hex(0x161922), 0);
+            lv_obj_set_style_bg_color(box, lv_color_hex(pal.surface), 0);
             std::string shown = password_.empty() ? "(空白密碼)" : password_;
             if (shown.size() > 21) {
                 shown = ".." + shown.substr(shown.size() - 19);
             }
             lv_obj_t* pw_lbl = MakeLabel(box, shown.c_str(),
                                          password_.empty() ? cjk : &lv_font_montserrat_14,
-                                         password_.empty() ? 0x666E85 : 0xECEFF6);
+                                         password_.empty() ? pal.muted : pal.text);
             lv_obj_align(pw_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
             // 6x5 key grid (36x34 keys fit 228px cleanly)
@@ -469,9 +474,9 @@ private:
                 lv_obj_set_size(key, 36, 34);
                 lv_obj_set_style_radius(key, 6, 0);
                 lv_obj_set_style_border_width(key, 1, 0);
-                uint32_t bg = sel ? 0x8C9EFF : (i == 29 ? 0x1E322B : (is_action ? 0x242938 : 0x1B1F2A));
-                uint32_t bd = sel ? 0xB8C2FF : (i == 29 ? 0x4C9E78 : 0x282D3B);
-                uint32_t fg = sel ? 0x11131A : (i == 29 ? 0x8BD4B0 : 0xE4E8F2);
+                uint32_t bg = sel ? pal.accent : (i == 29 ? pal.surface_hi : (is_action ? pal.surface_hi : pal.surface));
+                uint32_t bd = sel ? pal.accent : (i == 29 ? pal.ok : pal.border);
+                uint32_t fg = sel ? pal.accent_fg : (i == 29 ? pal.ok : pal.text);
                 lv_obj_set_style_bg_color(key, lv_color_hex(bg), 0);
                 lv_obj_set_style_border_color(key, lv_color_hex(bd), 0);
                 lv_obj_set_style_pad_all(key, 0, 0);
@@ -483,7 +488,7 @@ private:
                 lv_obj_center(kl);
             }
 
-            lv_obj_t* foot = MakeLabel(overlay_, "長按UP/DN換列", cjk, 0x7D859B);
+            lv_obj_t* foot = MakeLabel(overlay_, "長按UP/DN換列", cjk, pal.muted);
             lv_obj_set_width(foot, 224);
             lv_obj_set_style_text_align(foot, LV_TEXT_ALIGN_CENTER, 0);
         } else if (p == Page::kSaving) {
@@ -491,9 +496,9 @@ private:
             lv_obj_set_flex_align(overlay_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(overlay_, 10, 0);
 
-            MakeLabel(overlay_, "已儲存 Wi-Fi", cjk, 0x72C99B);
-            MakeLabel(overlay_, selected_ssid_.c_str(), &lv_font_montserrat_14, 0xECEFF6);
-            MakeLabel(overlay_, "正在連線中...", cjk, 0x9AA4BC);
+            MakeLabel(overlay_, "已儲存 Wi-Fi", cjk, pal.ok);
+            MakeLabel(overlay_, selected_ssid_.c_str(), &lv_font_montserrat_14, pal.text);
+            MakeLabel(overlay_, "正在連線中...", cjk, pal.muted);
         }
         lv_obj_invalidate(overlay_);
     }
@@ -557,6 +562,10 @@ private:
     };
 
     void StartScan() {
+        if (scan_running_.exchange(true, std::memory_order_acq_rel)) {
+            ESP_LOGW(kTag, "Scan already running, ignoring duplicate trigger");
+            return;
+        }
         uint32_t gen = scan_gen_.fetch_add(1, std::memory_order_acq_rel) + 1;
         page_.store(Page::kScanning, std::memory_order_release);
         RenderCurrentPage();
@@ -607,9 +616,14 @@ private:
                         }
                     }
                 }
-                esp_wifi_stop();
+                if (my_gen == self->scan_gen_.load(std::memory_order_acquire)) {
+                    esp_wifi_stop();
+                } else {
+                    ESP_LOGI(kTag, "Scan cancelled before stop; skipping esp_wifi_stop()");
+                }
             }
 
+            self->scan_running_.store(false, std::memory_order_release);
             Application::GetInstance().Schedule([self, my_gen, res = std::move(results)]() mutable {
                 self->HandleScanDone(my_gen, std::move(res));
             });
@@ -618,6 +632,7 @@ private:
 
         if (ok != pdPASS) {
             delete args;
+            scan_running_.store(false, std::memory_order_release);
             HandleScanDone(gen, {});
         }
     }
@@ -631,7 +646,17 @@ private:
 
     std::atomic<Page> page_{Page::kClosed};
     std::atomic<uint32_t> scan_gen_{0};
+    std::atomic<bool> scan_running_{false};
     bool station_stopped_for_scan_ = false;
+
+    static std::string Utf8Truncate(const std::string& s, size_t max_bytes, const char* suffix = "..") {
+        if (s.size() <= max_bytes) return s;
+        size_t cut = max_bytes;
+        while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) {
+            --cut;
+        }
+        return s.substr(0, cut) + suffix;
+    }
 
     int menu_idx_ = 0;
     int ap_idx_ = 0;
